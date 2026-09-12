@@ -11,11 +11,30 @@ pip install xy2pct
 
 ## Workflow
 
-### Create track map 
-1. use the `src/xy2pct/expy` folder for generated track files
-2. use [generatelaparray.py](https://github.com/jusaaatin/f1-xy2pct/blob/main/generatelaparray.py) to spit out a file with x, y, and z coordinates for the track. The data will appear in `src/xy2pct/expy/(circuit_short_name).txt`.
-3. manually delete extra data points and assign relevant ones to pit lane by moving them under "Pit Lane:"
-4. use [parselaparray.py](https://github.com/jusaaatin/f1-xy2pct/blob/main/parselaparray.py) to check work (sample code to also go from file to array)
+### Create track map
+
+Generate one map from a completed OpenF1 session:
+
+```bash
+PYTHONPATH=src python3 -m xy2pct.mapgeneration.generatelaparray \
+  Madring --year 2026 --session-name "Practice 3" --rotation 270
+```
+
+Generate all currently available 2026-calendar maps plus Imola:
+
+```bash
+PYTHONPATH=src python3 -m xy2pct.mapgeneration.generatecalendar
+```
+
+Generated files are written to `src/xy2pct/expy`. Each file stores a display-only
+`Rotation` followed by chronological `Track` and `Pit Lane` coordinates. OpenF1
+coordinates are not transformed, so runtime location matching stays compatible.
+
+Use `parselaparray` to inspect a map with equal X/Y scale and its configured rotation:
+
+```bash
+PYTHONPATH=src python3 -m xy2pct.mapgeneration.parselaparray Madring
+```
 
 
 ### Use xy2pct

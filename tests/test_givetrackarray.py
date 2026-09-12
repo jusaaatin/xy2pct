@@ -1,4 +1,5 @@
 from xy2pct import givetrackarray
+from xy2pct.mapgeneration.generatecalendar import CIRCUIT_ROTATIONS
 
 
 def test_givetrackarray_returns_track_and_pit_points():
@@ -15,7 +16,8 @@ def test_givetrackarray_returns_track_and_pit_points():
 def test_givetrackarray_raw_returns_complete_file():
     raw_file = givetrackarray("Singapore", raw=True)
 
-    assert raw_file.startswith("Track\n")
+    assert raw_file.startswith("Rotation:")
+    assert "\nTrack\n" in raw_file
     assert "Pit Lane" in raw_file
 
 
@@ -23,6 +25,8 @@ def test_givetrackarray_wildcard_returns_all_maps(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     result = givetrackarray("*")
 
-    assert result[::3] == ["Hungaroring", "Singapore", "Spa-Francorchamps"]
+    assert result[::3] == sorted(
+        name for name, rotation in CIRCUIT_ROTATIONS.items() if rotation is not None
+    )
     assert all(result[index] for index in range(1, len(result), 3))
     assert all(result[index] for index in range(2, len(result), 3))

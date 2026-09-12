@@ -1,93 +1,107 @@
+"""Plot a generated map using its display rotation and an equal XY scale."""
+
+from __future__ import annotations
+
+import argparse
+from math import cos, radians, sin
 from pathlib import Path
-import numpy as np
-import matplotlib.pyplot as plt
-from matplotlib.widgets import Button
 
-circuit_short_name = "Singapore"
 
-# Imports files from src/xy2pct/expy and turns them into separate track and pitlane coordinate arrays.
-def fileToArray(circuit_short_name):
-    folder = Path("src/xy2pct/expy")
-    folder.mkdir(exist_ok=True)
-    file_path = folder / f"{circuit_short_name}.txt"
+TRACK_DATA_DIRECTORY = Path(__file__).resolve().parents[1] / "expy"
 
-    if not file_path.exists():
-        print(f"File {file_path} does not exist.")
-        return [], []
 
-    with open(file_path, "r") as file:
-        lines = file.readlines()
+def file_to_array(
+    circuit_short_name: str,
+) -> tuple[float, list[str], list[str]]:
+    file_path = TRACK_DATA_DIRECTORY / f"{circuit_short_name}.txt"
+    if not file_path.is_file():
+        raise FileNotFoundError(f"Track map does not exist: {file_path}")
 
+    rotation = 0.0
     track_coordinates = []
     pit_lane_coordinates = []
     current_section = None
-
-    for line in lines:
-        line = line.strip()
-
-        if line == "":
-            continue #ignore blank lines
+    for raw_line in file_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
         if line == "Track":
-            current_section = "track"
+            current_section = track_coordinates
         elif line == "Pit Lane":
-            current_section = "pit_lane"
-        elif current_section == "track":
-            track_coordinates.append(line)
-        elif current_section == "pit_lane":
-            pit_lane_coordinates.append(line)
+            current_section = pit_lane_coordinates
+        elif line.lower().startswith("rotation:") and current_section is None:
+            rotation = float(line.split(":", 1)[1].strip())
+        elif current_section is not None:
+            current_section.append(line)
+    return rotation, track_coordinates, pit_lane_coordinates
 
-    return track_coordinates, pit_lane_coordinates
 
-# plots track and pit lane coordinates
-def draw_plot(ax, track_coordinates, pit_lane_coordinates):
-    ax.clear()
+def _point(coordinate: str) -> tuple[float, float]:
+    values = dict(
+        component.strip().split(":", 1) for component in coordinate.split(",")
+    )
+    return float(values["x"]), float(values["y"])
 
-    x_values = []
-    y_values = []
 
-    for coordinate in track_coordinates:
-        x, y, *_ = coordinate.split(", ")
-        x_values.append(float(x.split(": ")[1]))
-        y_values.append(float(y.split(": ")[1]))
-
-    for coordinate in pit_lane_coordinates:
-        x, y, *_ = coordinate.split(", ")
-        x_values.append(float(x.split(": ")[1]))
-        y_values.append(float(y.split(": ")[1]))
-
-    point_colors = (
-        [plt.cm.winter(i) for i in np.linspace(0, 1, len(track_coordinates))]
-        + [plt.cm.autumn(i) for i in np.linspace(0, 1, len(pit_lane_coordinates))]
+def _rotate(point: tuple[float, float], rotation: float) -> tuple[float, float]:
+    angle = radians(rotation)
+    x, y = point
+    return (
+        x * cos(angle) - y * sin(angle),
+        x * sin(angle) + y * cos(angle),
     )
 
-    for i in range(len(x_values)):
-        ax.scatter(x_values[i], y_values[i], c=[point_colors[i]], marker="o")
 
-    ax.axhline(0, color="black", linewidth=0.5, linestyle="--")
-    ax.axvline(0, color="black", linewidth=0.5, linestyle="--")
-    ax.set_title(f"{circuit_short_name} Track and Pit Lane")
+def plot(circuit_short_name: str) -> None:
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.widgets import Button
 
-
-def plot(circuit_short_name):
-    fig, ax = plt.subplots()
+    figure, axis = plt.subplots()
     plt.subplots_adjust(bottom=0.2)
 
-    track_coordinates, pit_lane_coordinates = fileToArray(circuit_short_name)
-    draw_plot(ax, track_coordinates, pit_lane_coordinates)
+    def draw() -> None:
+        rotation, track_lines, pit_lines = file_to_array(circuit_short_name)
+        track = [_rotate(_point(line), rotation) for line in track_lines]
+        pit_lane = [_rotate(_point(line), rotation) for line in pit_lines]
+        axis.clear()
+        axis.scatter(
+            [point[0] for point in track],
+            [point[1] for point in track],
+            c=plt.cm.winter(np.linspace(0, 1, len(track))),
+            s=10,
+        )
+        axis.scatter(
+            [point[0] for point in pit_lane],
+            [point[1] for point in pit_lane],
+            c=plt.cm.autumn(np.linspace(0, 1, len(pit_lane))),
+            s=10,
+        )
+        axis.scatter(*track[0], color="red", marker="x", s=60)
+        axis.scatter(*pit_lane[0], color="orange", marker="x", s=60)
+        axis.set_aspect("equal", adjustable="box")
+        axis.set_title(
+            f"{circuit_short_name} Track and Pit Lane ({rotation:g} degrees)"
+        )
 
-    button_ax = plt.axes([0.4, 0.05, 0.2, 0.075])
-    reload_button = Button(button_ax, "Reload")
+    draw()
+    button_axis = plt.axes([0.4, 0.05, 0.2, 0.075])
+    reload_button = Button(button_axis, "Reload")
 
-    def reload(event):
-        track_coordinates, pit_lane_coordinates = fileToArray(circuit_short_name)
-        draw_plot(ax, track_coordinates, pit_lane_coordinates)
-        fig.canvas.draw_idle()
+    def reload(_event) -> None:
+        draw()
+        figure.canvas.draw_idle()
 
     reload_button.on_clicked(reload)
-
     plt.show()
 
-def parseLapArray():
-    plot(circuit_short_name)
 
-parseLapArray()
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("circuit_short_name")
+    arguments = parser.parse_args()
+    plot(arguments.circuit_short_name)
+
+
+if __name__ == "__main__":
+    main()
