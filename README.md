@@ -29,6 +29,9 @@ PYTHONPATH=src python3 -m xy2pct.mapgeneration.generatecalendar
 Generated files are written to `src/xy2pct/expy`. Each file stores a display-only
 `Rotation` followed by chronological `Track` and `Pit Lane` coordinates. OpenF1
 coordinates are not transformed, so runtime location matching stays compatible.
+Pit traces include genuine OpenF1 approach and exit samples up to a protected
+150-unit corridor around the main loop. The timed pit-event coordinates remain
+unchanged, and no display-only or interpolated coordinates are added.
 
 Use `parselaparray` to inspect a map with equal X/Y scale and its configured rotation:
 

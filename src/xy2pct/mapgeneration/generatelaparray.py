@@ -23,6 +23,8 @@ MAXIMUM_PIT_LANE_SECONDS = 120.0
 MINIMUM_PIT_POINTS = 5
 MINIMUM_PIT_LENGTH = 500.0
 MAXIMUM_PIT_ENDPOINT_GAP = 1500.0
+PIT_LOCATION_CONTEXT = timedelta(seconds=20)
+PIT_TRACK_CLEARANCE = 150.0
 
 
 def _openf1_url(endpoint: str, **parameters: object) -> str:
@@ -177,6 +179,137 @@ def _get_locations(
     return usable[first : last + 1]
 
 
+def _distance_to_segment(
+    point: dict[str, object],
+    start: dict[str, object],
+    end: dict[str, object],
+) -> float:
+    segment_x = end["x"] - start["x"]
+    segment_y = end["y"] - start["y"]
+    length_squared = segment_x * segment_x + segment_y * segment_y
+    if length_squared == 0:
+        return _distance(point, start)
+    progress = (
+        (point["x"] - start["x"]) * segment_x
+        + (point["y"] - start["y"]) * segment_y
+    ) / length_squared
+    progress = max(0.0, min(1.0, progress))
+    nearest = {
+        "x": start["x"] + progress * segment_x,
+        "y": start["y"] + progress * segment_y,
+    }
+    return _distance(point, nearest)
+
+
+def _distance_to_track(
+    point: dict[str, object],
+    track: list[dict[str, object]],
+) -> float:
+    return min(
+        _distance_to_segment(point, start, end)
+        for start, end in zip(track, track[1:] + track[:1])
+    )
+
+
+def get_pit_lane_locations(
+    session_key: int,
+    driver_number: int,
+    pit_start: datetime,
+    pit_end: datetime,
+    track: list[dict[str, object]],
+    track_clearance: float = PIT_TRACK_CLEARANCE,
+    clearance_gap: float = DEFAULT_CLEARANCE_GAP,
+) -> list[dict[str, object]]:
+    """Return a pit traversal plus safe, real OpenF1 entry/exit samples.
+
+    The pit event timestamps define the guaranteed pit-lane core. Samples just
+    outside that interval contain the physical entry and exit curves. Extend
+    into those samples only while they remain outside a protected corridor
+    around the main-loop polyline, so normal racing-line locations still match
+    the track rather than the pit lane.
+    """
+    if track_clearance < 0:
+        raise ValueError("track_clearance must not be negative")
+
+    locations = get_json(
+        _openf1_url(
+            "location",
+            session_key=session_key,
+            driver_number=driver_number,
+            **{
+                "date>": (pit_start - PIT_LOCATION_CONTEXT).isoformat(),
+                "date<": (pit_end + PIT_LOCATION_CONTEXT).isoformat(),
+            },
+        )
+    )
+    usable = [
+        point
+        for point in locations
+        if point.get("date")
+        and isinstance(point.get("x"), (int, float))
+        and isinstance(point.get("y"), (int, float))
+        and isinstance(point.get("z"), (int, float))
+        and not (point["x"] == 0 and point["y"] == 0)
+    ]
+    usable.sort(key=lambda point: _timestamp(point["date"]))
+    if not usable:
+        raise RuntimeError(
+            f"No locations found for driver {driver_number} in the selected interval"
+        )
+
+    first = min(
+        range(len(usable)),
+        key=lambda index: abs(
+            (_timestamp(usable[index]["date"]) - pit_start).total_seconds()
+        ),
+    )
+    last = min(
+        range(len(usable)),
+        key=lambda index: abs(
+            (_timestamp(usable[index]["date"]) - pit_end).total_seconds()
+        ),
+    )
+    if first > last:
+        raise RuntimeError("Location timestamps do not follow the pit interval")
+
+    entry_start = first
+    best_entry_clearance = _distance_to_track(usable[first], track)
+    candidate_index = first - 1
+    while candidate_index >= 0:
+        candidate = usable[candidate_index]
+        candidate_clearance = _distance_to_track(candidate, track)
+        if candidate_clearance < track_clearance:
+            break
+        if candidate_clearance < best_entry_clearance:
+            entry_start = candidate_index
+            best_entry_clearance = candidate_clearance
+        candidate_index -= 1
+
+    exit_end = last
+    best_exit_clearance = _distance_to_track(usable[last], track)
+    candidate_index = last + 1
+    while candidate_index < len(usable):
+        candidate = usable[candidate_index]
+        candidate_clearance = _distance_to_track(candidate, track)
+        if candidate_clearance < track_clearance:
+            break
+        if candidate_clearance < best_exit_clearance:
+            exit_end = candidate_index
+            best_exit_clearance = candidate_clearance
+        candidate_index += 1
+
+    # Deduplicate the approach, timed pit-event core, and exit separately. This
+    # preserves the exact core that the original generator exported while only
+    # adding real samples before and after it.
+    entry = deduplicate_locations(usable[entry_start:first], clearance_gap)
+    core = deduplicate_locations(usable[first : last + 1], clearance_gap)
+    exit_points = deduplicate_locations(
+        usable[last + 1 : exit_end + 1],
+        clearance_gap,
+    )
+    return entry + core + exit_points
+
+
 def deduplicate_locations(
     locations: list[dict[str, object]],
     clearance_gap: float = DEFAULT_CLEARANCE_GAP,
@@ -317,14 +450,13 @@ def generate_lap_array(
         pit_end = _timestamp(candidate["date"])
         pit_start = pit_end - timedelta(seconds=candidate["lane_duration"])
         try:
-            candidate_lane = deduplicate_locations(
-                _get_locations(
-                    session_key,
-                    candidate["driver_number"],
-                    pit_start,
-                    pit_end,
-                ),
-                clearance_gap,
+            candidate_lane = get_pit_lane_locations(
+                session_key,
+                candidate["driver_number"],
+                pit_start,
+                pit_end,
+                track,
+                clearance_gap=clearance_gap,
             )
         except RuntimeError:
             continue

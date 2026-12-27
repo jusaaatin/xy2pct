@@ -15,6 +15,7 @@
 4. Preserve API timestamp order. Remove only consecutive samples within the clearance distance. Never remove every spatial duplicate globally: a later point may legitimately revisit the same XY location, and Suzuka crosses itself.
 5. Preserve Z from OpenF1. It is required to disambiguate vertically separated track sections such as Suzuka's crossover.
 6. Inspect the output directly or with `parselaparray.py`. Confirm the first track point is at the start line, the first pit point is at pit entry, the pit trace runs in driving order, and no large chronological jumps exist.
+   Include real OpenF1 approach and exit samples outside the timed pit event only while they remain at least 150 XY units from the main-track polyline. Stop at the protected track corridor, and keep the closest safe sample as the endpoint. Deduplicate the approach, timed pit core, and exit separately so extending a pit lane never changes its established core coordinates.
 7. Run the automated tests before accepting a generated map. Do not hand-sort a timestamped clean lap unless the source data is demonstrably defective.
 8. Keep coordinates unchanged for OpenF1 matching. `Rotation` is counter-clockwise degrees in Cartesian XY space and is display-only; the generator and consumers must never rotate incoming telemetry before nearest-point lookup.
 

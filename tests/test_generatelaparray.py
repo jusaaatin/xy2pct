@@ -93,6 +93,44 @@ def test_pit_lane_validation_rejects_short_or_detached_trace():
     assert not generatelaparray.pit_lane_is_usable(detached, track)
 
 
+def test_pit_lane_context_keeps_real_samples_until_track_clearance(monkeypatch):
+    track = [location(0, 0), location(1000, 0)]
+    samples = [
+        location(0, 0, second=0),
+        location(100, 100, second=1),
+        location(200, 160, second=2),
+        location(300, 300, second=3),
+        location(700, 300, second=4),
+        location(800, 160, second=5),
+        location(900, 100, second=6),
+        location(1000, 0, second=7),
+    ]
+    monkeypatch.setattr(generatelaparray, "get_json", lambda _url: samples)
+
+    pit_lane = generatelaparray.get_pit_lane_locations(
+        1,
+        2,
+        datetime(2026, 1, 1, 0, 0, 3, tzinfo=timezone.utc),
+        datetime(2026, 1, 1, 0, 0, 4, tzinfo=timezone.utc),
+        track,
+    )
+
+    assert pit_lane == samples[2:6]
+    assert all(point in samples for point in pit_lane)
+
+
+def test_pit_lane_context_rejects_negative_track_clearance(monkeypatch):
+    with pytest.raises(ValueError, match="must not be negative"):
+        generatelaparray.get_pit_lane_locations(
+            1,
+            2,
+            datetime.now(timezone.utc),
+            datetime.now(timezone.utc),
+            [location(0, 0)],
+            track_clearance=-1,
+        )
+
+
 def test_negative_clearance_is_rejected():
     with pytest.raises(ValueError, match="must not be negative"):
         generatelaparray.deduplicate_locations([], -1)
