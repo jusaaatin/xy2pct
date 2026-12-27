@@ -6,16 +6,23 @@ import matplotlib.pyplot as plt
 
 # Make direct execution use this checkout's package instead of an older installed copy.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from xy2pct.openf1 import get_json
+from xy2pct.f1archive import SessionRecording, get_sessions, parse_timestamp
 
 allx = []
 ally = []
 
-data = get_json('https://api.openf1.org/v1/location?session_key=9939&date>2025-07-27T13:00:00.000&date<2025-07-27T13:20:00.000')
-for each in data:
-    allx.append(each['x'])
-    ally.append(each['y'])
-
+race = next(
+    session for session in get_sessions(2025) if session["session_key"] == 9939
+)
+recording = SessionRecording(race)
+for driver_number in sorted({lap["driver_number"] for lap in recording.laps}):
+    for each in recording.locations(
+        driver_number,
+        parse_timestamp("2025-07-27T13:00:00"),
+        parse_timestamp("2025-07-27T13:20:00"),
+    ):
+        allx.append(each["x"])
+        ally.append(each["y"])
 
 
 def plot(x, y):

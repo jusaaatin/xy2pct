@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
 
@@ -93,7 +94,7 @@ def test_pit_lane_validation_rejects_short_or_detached_trace():
     assert not generatelaparray.pit_lane_is_usable(detached, track)
 
 
-def test_pit_lane_context_keeps_real_samples_until_track_clearance(monkeypatch):
+def test_pit_lane_context_keeps_real_samples_until_track_clearance():
     track = [location(0, 0), location(1000, 0)]
     samples = [
         location(0, 0, second=0),
@@ -105,10 +106,11 @@ def test_pit_lane_context_keeps_real_samples_until_track_clearance(monkeypatch):
         location(900, 100, second=6),
         location(1000, 0, second=7),
     ]
-    monkeypatch.setattr(generatelaparray, "get_json", lambda _url: samples)
+    recording = Mock()
+    recording.locations.return_value = samples
 
     pit_lane = generatelaparray.get_pit_lane_locations(
-        1,
+        recording,
         2,
         datetime(2026, 1, 1, 0, 0, 3, tzinfo=timezone.utc),
         datetime(2026, 1, 1, 0, 0, 4, tzinfo=timezone.utc),
@@ -119,10 +121,10 @@ def test_pit_lane_context_keeps_real_samples_until_track_clearance(monkeypatch):
     assert all(point in samples for point in pit_lane)
 
 
-def test_pit_lane_context_rejects_negative_track_clearance(monkeypatch):
+def test_pit_lane_context_rejects_negative_track_clearance():
     with pytest.raises(ValueError, match="must not be negative"):
         generatelaparray.get_pit_lane_locations(
-            1,
+            Mock(),
             2,
             datetime.now(timezone.utc),
             datetime.now(timezone.utc),

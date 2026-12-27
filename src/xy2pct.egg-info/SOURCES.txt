@@ -1,10 +1,10 @@
 LICENSE
+MANIFEST.in
 README.md
 pyproject.toml
 src/xy2pct/__init__.py
-src/xy2pct/apicreds.py
+src/xy2pct/f1archive.py
 src/xy2pct/givetrackarray.py
-src/xy2pct/openf1.py
 src/xy2pct/xy2pct.py
 src/xy2pct.egg-info/PKG-INFO
 src/xy2pct.egg-info/SOURCES.txt
@@ -36,12 +36,17 @@ src/xy2pct/expy/Spielberg.txt
 src/xy2pct/expy/Suzuka.txt
 src/xy2pct/expy/Yas Marina Circuit.txt
 src/xy2pct/expy/Zandvoort.txt
+src/xy2pct/f1/__init__.py
+src/xy2pct/f1/account.py
+src/xy2pct/f1/feed.py
+src/xy2pct/f1/records.py
+src/xy2pct/f1/web.py
 src/xy2pct/mapgeneration/belgiumtrackmap.py
 src/xy2pct/mapgeneration/generatecalendar.py
 src/xy2pct/mapgeneration/generatelaparray.py
 src/xy2pct/mapgeneration/parselaparray.py
+tests/test_f1archive.py
 tests/test_generatecalendar.py
 tests/test_generatelaparray.py
 tests/test_givetrackarray.py
-tests/test_openf1.py
 tests/test_xy2pct.py

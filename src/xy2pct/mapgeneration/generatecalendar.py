@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import time
-from urllib.error import HTTPError, URLError
 
-from xy2pct.mapgeneration.generatelaparray import (
-    _openf1_url,
-    generate_lap_array,
-)
-from xy2pct.openf1 import get_json
+from xy2pct.f1.web import HttpError
+from xy2pct.f1archive import get_sessions
+from xy2pct.mapgeneration.generatelaparray import generate_lap_array
 
 
 # FastF1's circuit-info rotations provide the common broadcast-style
@@ -58,22 +54,6 @@ SOURCE_YEARS = (2026, 2025, 2024, 2023)
 NETWORK_ATTEMPTS = 3
 
 
-def _completed_sessions(years: tuple[int, ...]) -> list[dict[str, object]]:
-    now = datetime.now(timezone.utc)
-    sessions = []
-    for year in years:
-        for session in get_json(_openf1_url("sessions", year=year)):
-            date_end = session.get("date_end")
-            if not date_end:
-                continue
-            completed = datetime.fromisoformat(
-                str(date_end).replace("Z", "+00:00")
-            )
-            if completed <= now:
-                sessions.append(session)
-    return sessions
-
-
 def source_candidates(
     circuit_short_name: str,
     sessions: list[dict[str, object]],
@@ -106,7 +86,7 @@ def generate_calendar(
     if unknown:
         raise ValueError(f"Unknown circuits: {', '.join(unknown)}")
 
-    sessions = _completed_sessions(SOURCE_YEARS)
+    sessions = [session for year in SOURCE_YEARS for session in get_sessions(year)]
     generated = []
     unavailable = {}
     for circuit_short_name in wanted:
@@ -116,7 +96,7 @@ def generate_calendar(
             continue
         candidates = source_candidates(circuit_short_name, sessions)
         if not candidates:
-            unavailable[circuit_short_name] = "no completed OpenF1 source session"
+            unavailable[circuit_short_name] = "no finished session in F1's archive"
             continue
         last_error = None
         for year, session_name in candidates:
@@ -129,15 +109,15 @@ def generate_calendar(
                         year=year,
                         rotation_degrees=rotation,
                     )
-                except HTTPError as error:
+                except HttpError as error:
                     last_error = error
                     source_missing = True
                     break
-                except URLError as error:
+                except OSError as error:
                     last_error = error
                     if attempt == NETWORK_ATTEMPTS:
                         raise RuntimeError(
-                            f"OpenF1 remained unavailable while generating "
+                            f"F1's archive remained unavailable while generating "
                             f"{circuit_short_name}"
                         ) from error
                     time.sleep(attempt)

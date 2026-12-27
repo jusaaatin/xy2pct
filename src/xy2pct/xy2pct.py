@@ -11,7 +11,7 @@ y = -1640
 z = 0
 
 def fileToArray(circuit_short_name):
-    file_path = Path("src/xy2pct/expy") / f"{circuit_short_name}.txt"
+    file_path = Path(__file__).resolve().parent / "expy" / f"{circuit_short_name}.txt"
 
     if not file_path.is_file():
         raise FileNotFoundError(

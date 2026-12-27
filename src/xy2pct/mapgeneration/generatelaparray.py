@@ -1,4 +1,4 @@
-"""Generate chronological track and pit-lane maps from OpenF1 location data."""
+"""Generate chronological track and pit-lane maps from F1's own location data."""
 
 from __future__ import annotations
 
@@ -7,12 +7,11 @@ from datetime import datetime, timedelta, timezone
 from math import hypot
 from pathlib import Path
 import sys
-from urllib.parse import urlencode
 
 
 # Make direct execution use this checkout instead of an older installed copy.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from xy2pct.openf1 import get_json
+from xy2pct.f1archive import SessionRecording, get_sessions, parse_timestamp
 
 
 TRACK_DATA_DIRECTORY = Path(__file__).resolve().parents[1] / "expy"
@@ -27,30 +26,17 @@ PIT_LOCATION_CONTEXT = timedelta(seconds=20)
 PIT_TRACK_CLEARANCE = 150.0
 
 
-def _openf1_url(endpoint: str, **parameters: object) -> str:
-    query = urlencode(
-        [(key, value) for key, value in parameters.items() if value is not None]
-    )
-    return f"https://api.openf1.org/v1/{endpoint}?{query}"
-
-
-def _timestamp(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
 def get_session_info(
     circuit_short_name: str,
     session_name: str,
     year: int,
 ) -> dict[str, object]:
-    sessions = get_json(
-        _openf1_url(
-            "sessions",
-            circuit_short_name=circuit_short_name,
-            session_name=session_name,
-            year=year,
-        )
-    )
+    sessions = [
+        session
+        for session in get_sessions(year)
+        if session["circuit_short_name"] == circuit_short_name
+        and session["session_name"] == session_name
+    ]
     if not sessions:
         raise RuntimeError(
             f"No {year} {session_name!r} session found for {circuit_short_name!r}"
@@ -129,21 +115,15 @@ def pit_event_candidates(
 
 
 def _get_locations(
-    session_key: int,
+    recording: SessionRecording,
     driver_number: int,
     date_start: datetime,
     date_end: datetime,
 ) -> list[dict[str, object]]:
-    locations = get_json(
-        _openf1_url(
-            "location",
-            session_key=session_key,
-            driver_number=driver_number,
-            **{
-                "date>": (date_start - LOCATION_TIME_BUFFER).isoformat(),
-                "date<": (date_end + LOCATION_TIME_BUFFER).isoformat(),
-            },
-        )
+    locations = recording.locations(
+        driver_number,
+        date_start - LOCATION_TIME_BUFFER,
+        date_end + LOCATION_TIME_BUFFER,
     )
     usable = [
         point
@@ -154,24 +134,24 @@ def _get_locations(
         and isinstance(point.get("z"), (int, float))
         and not (point["x"] == 0 and point["y"] == 0)
     ]
-    usable.sort(key=lambda point: _timestamp(point["date"]))
+    usable.sort(key=lambda point: parse_timestamp(point["date"]))
     if not usable:
         raise RuntimeError(
             f"No locations found for driver {driver_number} in the selected interval"
         )
 
-    # Keep actual OpenF1 coordinates, choosing the samples nearest the timing
+    # Keep the actual F1 coordinates, choosing the samples nearest the timing
     # boundaries instead of synthesising/interpolating new coordinates.
     first = min(
         range(len(usable)),
         key=lambda index: abs(
-            (_timestamp(usable[index]["date"]) - date_start).total_seconds()
+            (parse_timestamp(usable[index]["date"]) - date_start).total_seconds()
         ),
     )
     last = min(
         range(len(usable)),
         key=lambda index: abs(
-            (_timestamp(usable[index]["date"]) - date_end).total_seconds()
+            (parse_timestamp(usable[index]["date"]) - date_end).total_seconds()
         ),
     )
     if first > last:
@@ -212,7 +192,7 @@ def _distance_to_track(
 
 
 def get_pit_lane_locations(
-    session_key: int,
+    recording: SessionRecording,
     driver_number: int,
     pit_start: datetime,
     pit_end: datetime,
@@ -220,7 +200,7 @@ def get_pit_lane_locations(
     track_clearance: float = PIT_TRACK_CLEARANCE,
     clearance_gap: float = DEFAULT_CLEARANCE_GAP,
 ) -> list[dict[str, object]]:
-    """Return a pit traversal plus safe, real OpenF1 entry/exit samples.
+    """Return a pit traversal plus safe, real F1 entry/exit samples.
 
     The pit event timestamps define the guaranteed pit-lane core. Samples just
     outside that interval contain the physical entry and exit curves. Extend
@@ -231,16 +211,10 @@ def get_pit_lane_locations(
     if track_clearance < 0:
         raise ValueError("track_clearance must not be negative")
 
-    locations = get_json(
-        _openf1_url(
-            "location",
-            session_key=session_key,
-            driver_number=driver_number,
-            **{
-                "date>": (pit_start - PIT_LOCATION_CONTEXT).isoformat(),
-                "date<": (pit_end + PIT_LOCATION_CONTEXT).isoformat(),
-            },
-        )
+    locations = recording.locations(
+        driver_number,
+        pit_start - PIT_LOCATION_CONTEXT,
+        pit_end + PIT_LOCATION_CONTEXT,
     )
     usable = [
         point
@@ -251,7 +225,7 @@ def get_pit_lane_locations(
         and isinstance(point.get("z"), (int, float))
         and not (point["x"] == 0 and point["y"] == 0)
     ]
-    usable.sort(key=lambda point: _timestamp(point["date"]))
+    usable.sort(key=lambda point: parse_timestamp(point["date"]))
     if not usable:
         raise RuntimeError(
             f"No locations found for driver {driver_number} in the selected interval"
@@ -260,13 +234,13 @@ def get_pit_lane_locations(
     first = min(
         range(len(usable)),
         key=lambda index: abs(
-            (_timestamp(usable[index]["date"]) - pit_start).total_seconds()
+            (parse_timestamp(usable[index]["date"]) - pit_start).total_seconds()
         ),
     )
     last = min(
         range(len(usable)),
         key=lambda index: abs(
-            (_timestamp(usable[index]["date"]) - pit_end).total_seconds()
+            (parse_timestamp(usable[index]["date"]) - pit_end).total_seconds()
         ),
     )
     if first > last:
@@ -430,28 +404,26 @@ def generate_lap_array(
     rotation_degrees: float = 0.0,
 ) -> tuple[Path, dict[str, object], dict[str, object], int, int]:
     year = year or datetime.now(timezone.utc).year
-    session = get_session_info(circuit_short_name, session_name, year)
-    session_key = session["session_key"]
-
-    laps = get_json(_openf1_url("laps", session_key=session_key))
-    reference_lap = select_reference_lap(laps)
+    recording = SessionRecording(
+        get_session_info(circuit_short_name, session_name, year)
+    )
+    reference_lap = select_reference_lap(recording.laps)
     driver_number = reference_lap["driver_number"]
-    lap_start = _timestamp(reference_lap["date_start"])
+    lap_start = parse_timestamp(reference_lap["date_start"])
     lap_end = lap_start + timedelta(seconds=reference_lap["lap_duration"])
     track = deduplicate_locations(
-        _get_locations(session_key, driver_number, lap_start, lap_end),
+        _get_locations(recording, driver_number, lap_start, lap_end),
         clearance_gap,
     )
 
-    pit_events = get_json(_openf1_url("pit", session_key=session_key))
     pit_event = None
     pit_lane = None
-    for candidate in pit_event_candidates(pit_events, driver_number):
-        pit_end = _timestamp(candidate["date"])
+    for candidate in pit_event_candidates(recording.pit_events, driver_number):
+        pit_end = parse_timestamp(candidate["date"])
         pit_start = pit_end - timedelta(seconds=candidate["lane_duration"])
         try:
             candidate_lane = get_pit_lane_locations(
-                session_key,
+                recording,
                 candidate["driver_number"],
                 pit_start,
                 pit_end,

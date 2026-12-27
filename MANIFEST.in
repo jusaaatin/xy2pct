@@ -1,0 +1,2 @@
+# Accounts that older versions kept beside the code must never be published.
+exclude src/xy2pct/apicreds.py
