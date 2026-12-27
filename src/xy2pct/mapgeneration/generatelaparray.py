@@ -70,25 +70,6 @@ def select_reference_lap(laps: list[dict[str, object]]) -> dict[str, object]:
     return min(candidates, key=lambda lap: lap["lap_duration"])
 
 
-def select_pit_event(
-    pit_events: list[dict[str, object]],
-    preferred_driver_number: int,
-) -> dict[str, object]:
-    candidates = [
-        event
-        for event in pit_events
-        if event.get("date")
-        and isinstance(event.get("lane_duration"), (int, float))
-        and MINIMUM_PIT_LANE_SECONDS
-        <= event["lane_duration"]
-        <= MAXIMUM_PIT_LANE_SECONDS
-    ]
-    if not candidates:
-        raise RuntimeError("The session has no complete pit-lane traversal")
-
-    return pit_event_candidates(candidates, preferred_driver_number)[0]
-
-
 def pit_event_candidates(
     pit_events: list[dict[str, object]],
     preferred_driver_number: int,
@@ -114,48 +95,50 @@ def pit_event_candidates(
     )
 
 
+def _usable_locations(
+    recording: SessionRecording,
+    driver_number: int,
+    date_start: datetime,
+    date_end: datetime,
+) -> list[dict[str, object]]:
+    """Return a driver's real samples in the interval, in time order."""
+    usable = [
+        point
+        for point in recording.locations(driver_number, date_start, date_end)
+        if point.get("date")
+        and all(isinstance(point.get(axis), (int, float)) for axis in "xyz")
+        and not (point["x"] == 0 and point["y"] == 0)
+    ]
+    if not usable:
+        raise RuntimeError(
+            f"No locations found for driver {driver_number} in the selected interval"
+        )
+    return sorted(usable, key=lambda point: parse_timestamp(point["date"]))
+
+
+def _nearest_in_time(locations: list[dict[str, object]], moment: datetime) -> int:
+    return min(
+        range(len(locations)),
+        key=lambda index: abs(parse_timestamp(locations[index]["date"]) - moment),
+    )
+
+
 def _get_locations(
     recording: SessionRecording,
     driver_number: int,
     date_start: datetime,
     date_end: datetime,
 ) -> list[dict[str, object]]:
-    locations = recording.locations(
+    usable = _usable_locations(
+        recording,
         driver_number,
         date_start - LOCATION_TIME_BUFFER,
         date_end + LOCATION_TIME_BUFFER,
     )
-    usable = [
-        point
-        for point in locations
-        if point.get("date")
-        and isinstance(point.get("x"), (int, float))
-        and isinstance(point.get("y"), (int, float))
-        and isinstance(point.get("z"), (int, float))
-        and not (point["x"] == 0 and point["y"] == 0)
-    ]
-    usable.sort(key=lambda point: parse_timestamp(point["date"]))
-    if not usable:
-        raise RuntimeError(
-            f"No locations found for driver {driver_number} in the selected interval"
-        )
-
     # Keep the actual F1 coordinates, choosing the samples nearest the timing
     # boundaries instead of synthesising/interpolating new coordinates.
-    first = min(
-        range(len(usable)),
-        key=lambda index: abs(
-            (parse_timestamp(usable[index]["date"]) - date_start).total_seconds()
-        ),
-    )
-    last = min(
-        range(len(usable)),
-        key=lambda index: abs(
-            (parse_timestamp(usable[index]["date"]) - date_end).total_seconds()
-        ),
-    )
-    if first > last:
-        raise RuntimeError("Location timestamps do not follow the selected interval")
+    first = _nearest_in_time(usable, date_start)
+    last = _nearest_in_time(usable, date_end)
     return usable[first : last + 1]
 
 
@@ -191,6 +174,31 @@ def _distance_to_track(
     )
 
 
+def _furthest_safe_sample(
+    locations: list[dict[str, object]],
+    start: int,
+    step: int,
+    track: list[dict[str, object]],
+    track_clearance: float,
+) -> int:
+    """Walk away from the pit lane and return the safe sample nearest the track.
+
+    Stops at the first sample inside the protected corridor around the track.
+    """
+    best = start
+    best_clearance = _distance_to_track(locations[start], track)
+    index = start + step
+    while 0 <= index < len(locations):
+        clearance = _distance_to_track(locations[index], track)
+        if clearance < track_clearance:
+            break
+        if clearance < best_clearance:
+            best = index
+            best_clearance = clearance
+        index += step
+    return best
+
+
 def get_pit_lane_locations(
     recording: SessionRecording,
     driver_number: int,
@@ -211,66 +219,16 @@ def get_pit_lane_locations(
     if track_clearance < 0:
         raise ValueError("track_clearance must not be negative")
 
-    locations = recording.locations(
+    usable = _usable_locations(
+        recording,
         driver_number,
         pit_start - PIT_LOCATION_CONTEXT,
         pit_end + PIT_LOCATION_CONTEXT,
     )
-    usable = [
-        point
-        for point in locations
-        if point.get("date")
-        and isinstance(point.get("x"), (int, float))
-        and isinstance(point.get("y"), (int, float))
-        and isinstance(point.get("z"), (int, float))
-        and not (point["x"] == 0 and point["y"] == 0)
-    ]
-    usable.sort(key=lambda point: parse_timestamp(point["date"]))
-    if not usable:
-        raise RuntimeError(
-            f"No locations found for driver {driver_number} in the selected interval"
-        )
-
-    first = min(
-        range(len(usable)),
-        key=lambda index: abs(
-            (parse_timestamp(usable[index]["date"]) - pit_start).total_seconds()
-        ),
-    )
-    last = min(
-        range(len(usable)),
-        key=lambda index: abs(
-            (parse_timestamp(usable[index]["date"]) - pit_end).total_seconds()
-        ),
-    )
-    if first > last:
-        raise RuntimeError("Location timestamps do not follow the pit interval")
-
-    entry_start = first
-    best_entry_clearance = _distance_to_track(usable[first], track)
-    candidate_index = first - 1
-    while candidate_index >= 0:
-        candidate = usable[candidate_index]
-        candidate_clearance = _distance_to_track(candidate, track)
-        if candidate_clearance < track_clearance:
-            break
-        if candidate_clearance < best_entry_clearance:
-            entry_start = candidate_index
-            best_entry_clearance = candidate_clearance
-        candidate_index -= 1
-
-    exit_end = last
-    best_exit_clearance = _distance_to_track(usable[last], track)
-    candidate_index = last + 1
-    while candidate_index < len(usable):
-        candidate = usable[candidate_index]
-        candidate_clearance = _distance_to_track(candidate, track)
-        if candidate_clearance < track_clearance:
-            break
-        if candidate_clearance < best_exit_clearance:
-            exit_end = candidate_index
-            best_exit_clearance = candidate_clearance
-        candidate_index += 1
+    first = _nearest_in_time(usable, pit_start)
+    last = _nearest_in_time(usable, pit_end)
+    entry_start = _furthest_safe_sample(usable, first, -1, track, track_clearance)
+    exit_end = _furthest_safe_sample(usable, last, 1, track, track_clearance)
 
     # Deduplicate the approach, timed pit-event core, and exit separately. This
     # preserves the exact core that the original generator exported while only
@@ -355,45 +313,6 @@ def export_to_file(
         encoding="utf-8",
     )
     return file_path
-
-
-def plot_locations(
-    circuit_short_name: str,
-    track: list[dict[str, object]],
-    pit_lane: list[dict[str, object]],
-) -> None:
-    import matplotlib.pyplot as plt
-    import numpy as np
-
-    track_x = [point["x"] for point in track]
-    track_y = [point["y"] for point in track]
-    pit_x = [point["x"] for point in pit_lane]
-    pit_y = [point["y"] for point in pit_lane]
-
-    plt.scatter(
-        track_x,
-        track_y,
-        c=plt.cm.winter(np.linspace(0, 1, len(track))),
-        s=10,
-        label="Track",
-    )
-    plt.scatter(
-        pit_x,
-        pit_y,
-        c=plt.cm.autumn(np.linspace(0, 1, len(pit_lane))),
-        s=10,
-        label="Pit lane",
-    )
-    plt.scatter(
-        track_x[0], track_y[0], c="red", marker="x", s=60, label="Start line"
-    )
-    plt.scatter(
-        pit_x[0], pit_y[0], c="orange", marker="x", s=60, label="Pit entry"
-    )
-    plt.axis("equal")
-    plt.title(f"{circuit_short_name} track and pit lane")
-    plt.legend()
-    plt.show()
 
 
 def generate_lap_array(
@@ -488,26 +407,9 @@ def main() -> None:
     )
 
     if args.plot:
-        from xy2pct.givetrackarray import givetrackarray
+        from xy2pct.mapgeneration.parselaparray import plot
 
-        _, track_lines, pit_lines = givetrackarray(args.circuit_short_name)
-
-        def parse(lines: list[str]) -> list[dict[str, float]]:
-            points = []
-            for line in lines:
-                values = dict(
-                    part.strip().split(": ", 1) for part in line.split(",")
-                )
-                points.append(
-                    {axis: float(values[axis]) for axis in ("x", "y", "z")}
-                )
-            return points
-
-        plot_locations(
-            args.circuit_short_name,
-            parse(track_lines),
-            parse(pit_lines),
-        )
+        plot(args.circuit_short_name)
 
 
 if __name__ == "__main__":

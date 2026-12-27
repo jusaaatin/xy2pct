@@ -51,7 +51,14 @@ PYTHONPATH=src python3 -m xy2pct.mapgeneration.parselaparray Madring
 
 
 ### Use xy2pct
+
+```python
+from xy2pct import xy2pct
+
+on_track, percentage = xy2pct(x, y, z, "Singapore")
 ```
-def xy2pct(x, y, z, circuit_short_name) -> [onTrack, percentage]
-```
-1. use the function xy2pct(x, y, z, circuit_short_name) to convert any x, y, and z(optional) to a percentage along the track you specify in circuit_short_name. the name is F1's own short name for the circuit, which is also the name of its file in `src/xy2pct/expy`, such as `Singapore` or `Spa-Francorchamps`.
+
+It returns whether the position is on the track (`True`) or in the pit lane (`False`), and
+the percentage along it. `z` can be left out: `xy2pct(x, y, "Singapore")`. The circuit is
+F1's own short name, which is also the name of its file in `src/xy2pct/expy`, such as
+`Singapore` or `Spa-Francorchamps`.

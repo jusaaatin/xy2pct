@@ -1,8 +1,5 @@
-# __init__.py
-
-import os
-from .xy2pct import xy2pct
 from .givetrackarray import givetrackarray
+from .xy2pct import xy2pct
 
-# Version of the xy2pct package
+__all__ = ["givetrackarray", "xy2pct"]
 __version__ = "1.1.0"

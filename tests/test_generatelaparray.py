@@ -68,14 +68,17 @@ def test_deduplicate_locations_keeps_final_boundary_sample():
     assert generatelaparray.deduplicate_locations(points, 50) == points
 
 
-def test_select_pit_event_prefers_reference_driver_and_rejects_pauses():
+def test_pit_event_candidates_prefer_reference_driver_and_reject_pauses():
     events = [
         {"driver_number": 1, "date": "date", "lane_duration": 25.0},
         {"driver_number": 3, "date": "date", "lane_duration": 38.0},
         {"driver_number": 3, "date": "date", "lane_duration": 2400.0},
     ]
 
-    assert generatelaparray.select_pit_event(events, 3) == events[1]
+    assert generatelaparray.pit_event_candidates(events, 3) == [
+        events[1],
+        events[0],
+    ]
 
 
 def test_pit_lane_validation_rejects_short_or_detached_trace():

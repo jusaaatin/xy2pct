@@ -5,35 +5,21 @@ from __future__ import annotations
 import argparse
 from math import cos, radians, sin
 from pathlib import Path
+import sys
 
 
-TRACK_DATA_DIRECTORY = Path(__file__).resolve().parents[1] / "expy"
+# Make direct execution use this checkout instead of an older installed copy.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from xy2pct.givetrackarray import givetrackarray
 
 
-def file_to_array(
-    circuit_short_name: str,
-) -> tuple[float, list[str], list[str]]:
-    file_path = TRACK_DATA_DIRECTORY / f"{circuit_short_name}.txt"
-    if not file_path.is_file():
-        raise FileNotFoundError(f"Track map does not exist: {file_path}")
-
-    rotation = 0.0
-    track_coordinates = []
-    pit_lane_coordinates = []
-    current_section = None
-    for raw_line in file_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if line == "Track":
-            current_section = track_coordinates
-        elif line == "Pit Lane":
-            current_section = pit_lane_coordinates
-        elif line.lower().startswith("rotation:") and current_section is None:
-            rotation = float(line.split(":", 1)[1].strip())
-        elif current_section is not None:
-            current_section.append(line)
-    return rotation, track_coordinates, pit_lane_coordinates
+def read_map(circuit_short_name: str) -> tuple[float, list[str], list[str]]:
+    """Return a map's display rotation, track lines and pit-lane lines."""
+    first_line = givetrackarray(circuit_short_name, raw=True).splitlines()[0]
+    label, _, value = first_line.partition(":")
+    rotation = float(value) if label.strip().lower() == "rotation" else 0.0
+    _, track_lines, pit_lines = givetrackarray(circuit_short_name)
+    return rotation, track_lines, pit_lines
 
 
 def _point(coordinate: str) -> tuple[float, float]:
@@ -61,7 +47,7 @@ def plot(circuit_short_name: str) -> None:
     plt.subplots_adjust(bottom=0.2)
 
     def draw() -> None:
-        rotation, track_lines, pit_lines = file_to_array(circuit_short_name)
+        rotation, track_lines, pit_lines = read_map(circuit_short_name)
         track = [_rotate(_point(line), rotation) for line in track_lines]
         pit_lane = [_rotate(_point(line), rotation) for line in pit_lines]
         axis.clear()

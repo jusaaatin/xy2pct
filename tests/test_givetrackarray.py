@@ -1,5 +1,6 @@
 from xy2pct import givetrackarray
 from xy2pct.mapgeneration.generatecalendar import CIRCUIT_ROTATIONS
+from xy2pct.mapgeneration.parselaparray import read_map
 
 
 def test_givetrackarray_returns_track_and_pit_points():
@@ -30,3 +31,9 @@ def test_givetrackarray_wildcard_returns_all_maps(tmp_path, monkeypatch):
     )
     assert all(result[index] for index in range(1, len(result), 3))
     assert all(result[index] for index in range(2, len(result), 3))
+
+
+def test_every_map_has_the_rotation_it_was_made_with():
+    for name, rotation in CIRCUIT_ROTATIONS.items():
+        if rotation is not None:
+            assert read_map(name)[0] == rotation, name
